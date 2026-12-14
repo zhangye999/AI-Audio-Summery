@@ -95,6 +95,39 @@ winget install --id Gyan.FFmpeg -e
 
 遇到这三种，把课程页 URL 发我，按真实结构补适配器比盲改通用规则更快。
 
+## 敏试教育（vip.minshiedu.com）实战流程
+
+站点是 Vue SPA + Element UI，课程音频挂在 Polyv 播放器里。实测结论：
+
+| 事实 | 影响 |
+|---|---|
+| 课程表接口 `courseTableInfo/14046` 需要 `authorization: <JWT>`，JWT 存在 localStorage 的 `user.token` | 登录后从 `cookies.json` 取 token，课程表可以纯 requests 拉，不用浏览器 |
+| 登录态不持久（`JSESSIONID` + sessionStorage 里只有 loginTime，重开浏览器就掉登录） | 每次新开浏览器要重新登录一次，登录后把当轮抓取跑完 |
+| 视频 vid 与音频 vid 不是同一个（同一讲 mp3 的 hash 与 videoId 无关） | 必须让播放器切到「音频」模式，读 `video.pv-video` 的 `src`，无法拼 URL |
+| mp3 直链 `https://mpv.videocc.net/...` 免 cookie 免鉴权 | 拿到地址后可用 requests 并发下载，断点续传 |
+| 部分讲次未上传，播放器显示「直播未开始，请稍等」 | 解析时自动跳过，记进缓存，之后 `--force` 可重扫 |
+
+四步：
+
+```powershell
+# 1) 登录（图形验证码可自动代填，短信码由你输入）
+.\.venv\Scripts\python.exe -m ai_audio.login
+
+# 2) 看课程表
+.\.venv\Scripts\python.exe -m ai_audio.minshi table
+
+# 3) 解析每讲的 mp3 地址（复用已登录浏览器，写 data\audio_index.json）
+.\.venv\Scripts\python.exe -m ai_audio.minshi resolve --subject 教育学
+
+# 4) 下载（断点续传，已存在自动跳过）
+.\.venv\Scripts\python.exe -m ai_audio.minshi download --workers 4
+```
+
+科目与目录对应：教育学 → `audio/pedagogy`，心理学 → `audio/psychology`，师德法规 → `audio/education regulation`。
+
+**图形验证码协作**：`login.py` 存图到 `logs\captcha_YYYYMMDD.png` 后会轮询 `logs\captcha_answer.txt`（默认 120 秒）。
+把答案写进该文件即自动填入并点「获取验证码」；超时则降级为控制台手动输入。验证码是算式题（如 `5 × 7 = ?` → 35）。
+
 ## 进度
 
 - [x] 阶段一 爬虫：通用直链 / `<audio>` / 懒加载 / 内联 JSON / m3u8，断点续传 + 清单

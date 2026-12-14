@@ -15,8 +15,13 @@ audio/**/*.part
 audio/**/_hls/
 audio/**/_manifest.jsonl
 
+# 解析缓存里带签名直链，不入库
+data/
+
 # 登录态 / 本地配置，禁止入库
 cookies*.txt
 cookies*.json
+.browser_profile/
+logs/
 config.local.yaml
 *.log

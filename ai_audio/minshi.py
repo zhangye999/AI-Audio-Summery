@@ -43,7 +43,9 @@ SUBJECT_DIRS = {
     "教育学": "pedagogy",
     "心理学": "psychology",
     "师德法规": "education regulation",
+    "主干知识": "math",
     "数学": "math",
+    "教材教法": "math teaching method",
     "数学教学论": "math teaching method",
 }
 
@@ -198,17 +200,17 @@ def resolve_one(page, lesson_id: str, wait_s: float = 25.0) -> str:
 def cmd_resolve(args: argparse.Namespace) -> int:
     from playwright.sync_api import sync_playwright
 
-    table = fetch_table()
+    table = fetch_table(args.course_id)
     index = load_index()
     targets = []
-    for sub in table["subjects"]:
+    for s_idx, sub in enumerate(table["subjects"]):
         if args.subject and sub["title"] not in args.subject:
             continue
-        for les in sub["lessons"]:
+        for order, les in enumerate(sub["lessons"]):
             entry = index.get(les["id"]) or {}
             if not args.force and (entry.get("mp3") or entry.get("skipped")):
                 continue
-            targets.append((sub["title"], les))
+            targets.append((s_idx, sub["title"], order, les))
     if args.limit:
         targets = targets[: args.limit]
     if not targets:
@@ -222,17 +224,19 @@ def cmd_resolve(args: argparse.Namespace) -> int:
         pages = [pg for pg in ctx.pages if "playerVideo" in pg.url]
         page = pages[0] if pages else ctx.new_page()
         if not pages:
-            page.goto(f"{BASE}/#/playerVideo/{COURSE_ID}", wait_until="domcontentloaded")
+            page.goto(f"{BASE}/#/playerVideo/{args.course_id}", wait_until="domcontentloaded")
             page.wait_for_timeout(3000)
 
         ok = skip = fail = 0
-        for i, (subject, les) in enumerate(targets, 1):
+        for i, (s_idx, subject, order, les) in enumerate(targets, 1):
             try:
                 mp3 = resolve_one(page, les["id"])
             except SkipLesson as exc:
                 skip += 1
                 index[les["id"]] = {
                     "subject": subject,
+                    "subject_order": s_idx,
+                    "order": order,
                     "title": les["title"],
                     "duration": les["duration"],
                     "video_id": les.get("video_id", ""),
@@ -250,6 +254,8 @@ def cmd_resolve(args: argparse.Namespace) -> int:
 
             index[les["id"]] = {
                 "subject": subject,
+                "subject_order": s_idx,
+                "order": order,
                 "title": les["title"],
                 "duration": les["duration"],
                 "video_id": les.get("video_id", ""),
@@ -309,9 +315,8 @@ def cmd_download(args: argparse.Namespace) -> int:
         if not item.get("mp3"):
             continue
         rows.append((lid, item))
-    # 保持课程表顺序
-    order = {les["id"]: i for sub in fetch_table()["subjects"] for i, les in enumerate(sub["lessons"])}
-    rows.sort(key=lambda kv: (kv[1].get("subject", ""), order.get(kv[0], 999)))
+    # 按课程表原顺序（科目 → 讲次）下载
+    rows.sort(key=lambda kv: (kv[1].get("subject_order", 99), kv[1].get("order", 999)))
 
     if not rows:
         log("缓存里没有可下载的讲次，先跑 resolve")
@@ -349,8 +354,8 @@ def cmd_download(args: argparse.Namespace) -> int:
 
 
 # ---------------- table ----------------
-def cmd_table(_: argparse.Namespace) -> int:
-    table = fetch_table()
+def cmd_table(args: argparse.Namespace) -> int:
+    table = fetch_table(args.course_id)
     print(f"课程：{table['title']}")
     total = 0
     for sub in table["subjects"]:
@@ -365,9 +370,11 @@ def main() -> int:
     sub = parser.add_subparsers(dest="cmd", required=True)
 
     t = sub.add_parser("table", help="打印课程表")
+    t.add_argument("--course-id", type=int, default=COURSE_ID, help="课程 id，默认教综班 14046，数学班 14299")
     t.set_defaults(func=cmd_table)
 
     r = sub.add_parser("resolve", help="浏览器里逐讲解析 mp3 地址（需先登录并保持浏览器打开）")
+    r.add_argument("--course-id", type=int, default=COURSE_ID)
     r.add_argument("--subject", nargs="*", default=[], help="只处理指定科目，如 --subject 教育学")
     r.add_argument("--limit", type=int, default=0, help="最多解析几讲，便于试跑")
     r.add_argument("--force", action="store_true", help="忽略缓存重新解析")
@@ -380,6 +387,7 @@ def main() -> int:
     d.set_defaults(func=cmd_download)
 
     a = sub.add_parser("all", help="先解析再下载")
+    a.add_argument("--course-id", type=int, default=COURSE_ID)
     a.add_argument("--subject", nargs="*", default=[])
     a.add_argument("--limit", type=int, default=0)
     a.add_argument("--force", action="store_true")
@@ -388,7 +396,10 @@ def main() -> int:
 
     args = parser.parse_args()
     if args.cmd == "all":
-        code = cmd_resolve(argparse.Namespace(subject=args.subject, limit=args.limit, force=args.force, cdp=args.cdp))
+        code = cmd_resolve(argparse.Namespace(
+            course_id=args.course_id, subject=args.subject, limit=args.limit,
+            force=args.force, cdp=args.cdp,
+        ))
         if code != 0:
             log("解析有失败项，仍尝试下载已解析的部分")
         return cmd_download(argparse.Namespace(subject=args.subject, workers=args.workers))
